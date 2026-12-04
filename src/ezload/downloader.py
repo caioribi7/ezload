@@ -26,6 +26,22 @@ class ErroDownload(Exception):
     pass
 
 
+class PedeLogin(ErroDownload):
+    """O site pediu login (idade, privado, "not a bot"): dá pra tentar com cookies do navegador."""
+
+
+NAVEGADORES = ("firefox", "chrome", "edge", "brave")
+
+
+class _Mudo:
+    """Silencia o yt-dlp: os erros voltam como exceção e a gente explica em português."""
+
+    def debug(self, msg: str) -> None: ...
+    def info(self, msg: str) -> None: ...
+    def warning(self, msg: str) -> None: ...
+    def error(self, msg: str) -> None: ...
+
+
 @dataclass
 class Resultado:
     url: str
@@ -152,6 +168,7 @@ def opcoes(
         "no_warnings": True,
         "noprogress": True,
         "progress_hooks": [progresso] if progresso else [],
+        "logger": _Mudo(),
         "writethumbnail": formato == "mp3",
     }
     deno = deno_path()
@@ -210,7 +227,12 @@ def baixar(url: str, formato: str, pasta: Path, **kw) -> list[Resultado]:
         with yt_dlp.YoutubeDL(o) as ydl:
             info = ydl.extract_info(alvo, download=True)
     except yt_dlp.utils.DownloadError as e:
-        raise ErroDownload(_explicar(str(e), nome_plataforma)) from None
+        texto = _explicar(str(e), nome_plataforma, kw.get("cookies_navegador"))
+        raise (PedeLogin if _pede_login(str(e)) else ErroDownload)(texto) from None
+    except Exception as e:  # cookies do navegador: banco travado, falha ao descriptografar...
+        if kw.get("cookies_navegador") and "cookie" in str(e).lower():
+            raise ErroDownload(_erro_cookies(str(e), kw["cookies_navegador"])) from None
+        raise
 
     itens = [e for e in (info.get("entries") or [info]) if e]
     resultados = []
@@ -226,13 +248,37 @@ def baixar(url: str, formato: str, pasta: Path, **kw) -> list[Resultado]:
     return resultados
 
 
-def _explicar(msg: str, nome_plataforma: str) -> str:
+def _pede_login(msg: str) -> bool:
+    baixo = msg.lower()
+    gatilhos = ("login", "cookies", "sign in", "rate-limit", "private", "not a bot", "your age", "age-restricted")
+    return any(p in baixo for p in gatilhos)
+
+
+def _erro_cookies(msg: str, navegador: str) -> str:
+    if navegador == "firefox":
+        dica = "Confira se você está logado no YouTube no Firefox."
+    else:
+        dica = "Feche o navegador por completo e tente de novo, ou use o firefox."
+    msg = msg.removeprefix("ERROR: ").strip()
+    return f"Não consegui ler o login do {navegador}: {msg}\n\n{dica}"
+
+
+def _explicar(msg: str, nome_plataforma: str, navegador: str | None = None) -> str:
     msg = msg.removeprefix("ERROR: ").strip()
     baixo = msg.lower()
-    if any(p in baixo for p in ("login", "cookies", "sign in", "rate-limit", "private", "not a bot")):
+    if "cookie" in baixo and navegador and ("could not" in baixo or "decrypt" in baixo or "copy" in baixo):
+        return _erro_cookies(msg, navegador)
+    if _pede_login(msg):
+        idade = "your age" in baixo or "age-restricted" in baixo
+        motivo = "tem restrição de idade" if idade else "pede login"
+        if navegador:
+            return (
+                f"{msg}\n\nEsse conteúdo {motivo} ({nome_plataforma}) e o login do {navegador} não bastou.\n"
+                f"Entre na conta pelo {navegador} (a conta precisa ser maior de idade) e tente de novo."
+            )
         return (
-            f"{msg}\n\nEsse conteúdo pede login ({nome_plataforma}). Entre na conta no navegador e rode de novo com:\n"
-            "  --cookies-do-navegador chrome   (ou edge, firefox, brave)"
+            f"{msg}\n\nEsse conteúdo {motivo} ({nome_plataforma}). Entre na conta no navegador e rode de novo com:\n"
+            "  --cookies-do-navegador firefox   (ou chrome, edge, brave)"
         )
     if "unsupported url" in baixo:
         return f"{msg}\n\nLink não reconhecido. Use um link de vídeo do YouTube, TikTok ou Instagram."

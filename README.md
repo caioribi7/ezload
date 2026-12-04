@@ -65,7 +65,7 @@ uv tool install git+https://github.com/caioribi7/ezload
 | `ezload <link> -c chrome` | Usa o login do navegador (conteúdo que pede conta, ver abaixo) |
 | `ezload pasta D:\Downloads` | Muda a pasta padrão (começa em `~/Downloads/EZLOAD`) |
 | `ezload atualizar` | Atualiza o EZLOAD e o motor de download |
-| `ezload` | Abre o menu interativo |
+| `ezload` | Abre o menu interativo (MP4, MP3, playlist, pasta, integrações) |
 
 ### Baixar uma lista
 
@@ -85,6 +85,15 @@ ezload lista musicas.txt -o "Formatura"      # MP3 por padrão; --mp4 para víde
 
 O terminal mostra, para cada linha, qual faixa foi encontrada e o link, para você conferir.
 
+### Baixar uma playlist
+
+Pelo menu: rode `ezload`, escolha **3 Playlist**, cole o link e diga se quer `mp4` ou `mp3`.
+Pela linha de comando:
+
+```sh
+ezload "https://youtube.com/playlist?list=xxxx" --playlist --mp3
+```
+
 ### Deu erro?
 
 - **Parou de funcionar no YouTube/TikTok/Instagram:** as plataformas mudam o site toda hora. Rode
@@ -92,6 +101,7 @@ O terminal mostra, para cada linha, qual faixa foi encontrada e o link, para voc
 - **"login required" / "private" / "not a bot":** o conteúdo pede conta. Entre na conta no seu
   navegador e rode com `-c chrome` (ou `edge`, `firefox`, `brave`). O EZLOAD lê os cookies do
   navegador só na sua máquina; nada sai daqui.
+  No menu, quando um vídeo pede login, o EZLOAD já pergunta qual navegador usar.
 
 ## Integra com
 

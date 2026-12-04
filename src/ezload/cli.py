@@ -28,8 +28,10 @@ from rich.prompt import Prompt
 
 from ezload import __version__, config, masterbase
 from ezload.downloader import (
+    NAVEGADORES,
     QUALIDADES,
     ErroDownload,
+    PedeLogin,
     Resultado,
     baixar,
     eh_link,
@@ -65,8 +67,11 @@ def _tamanho(n: int) -> str:
     return f"{n:.1f} TB"
 
 
-def _executar(urls: list[str | tuple[str, dict]], formato: str, pasta: Path, **kw) -> list[Resultado]:
-    """Baixa cada item. Um item pode ser só o link/busca ou (link, opções extras daquele item)."""
+def _executar(
+    urls: list[str | tuple[str, dict]], formato: str, pasta: Path, pediu_login: list[str] | None = None, **kw
+) -> list[Resultado]:
+    """Baixa cada item. Um item pode ser só o link/busca ou (link, opções extras daquele item).
+    Links que falharam por pedir login vão para `pediu_login`, se passado."""
     todos: list[Resultado] = []
     falhas: list[str] = []
     with Progress(
@@ -97,6 +102,8 @@ def _executar(urls: list[str | tuple[str, dict]], formato: str, pasta: Path, **k
             try:
                 res = baixar(url, formato, pasta, progresso=hook, **{**kw, **extra})
             except ErroDownload as e:
+                if isinstance(e, PedeLogin) and pediu_login is not None:
+                    pediu_login.append(url)
                 prog.console.print(Panel(str(e), title=f"[red]Falhou[/] {url}", border_style="red"))
                 falhas.append(url)
                 continue
@@ -192,7 +199,9 @@ def cmd_lista(
     itens = ler_lista(arquivo)
     destino = (pasta or config.pasta_downloads()).expanduser()
     console.print(f"{len(itens)} itens na lista.")
-    res = _executar(itens, "mp4" if mp4 else "mp3", destino, kbps=kbps, qualidade=qualidade)
+    res = _executar(
+        itens, "mp4" if mp4 else "mp3", destino, kbps=kbps, qualidade=qualidade,
+    )
     if len(res) < len(itens):
         raise typer.Exit(1)
 
@@ -265,26 +274,51 @@ def menu() -> None:
     while True:
         mb = "[green]ligado[/]" if masterbase.database_url() else "[dim]desligado[/]"
         console.print(
-            "\n[bold]1[/] Baixar MP4   [bold]2[/] Baixar MP3   [bold]3[/] Pasta de downloads\n"
-            f"[bold]4[/] Integrações (Masterbase: {mb})   [bold]5[/] Atualizar   [bold]0[/] Sair"
+            "\n[bold]1[/] Baixar MP4   [bold]2[/] Baixar MP3   [bold]3[/] Playlist   [bold]4[/] Pasta de downloads\n"
+            f"[bold]5[/] Integrações (Masterbase: {mb})   [bold]6[/] Atualizar   [bold]0[/] Sair"
         )
-        op = Prompt.ask("Escolha", choices=["1", "2", "3", "4", "5", "0"], default="1", show_choices=False)
+        op = Prompt.ask("Escolha", choices=["1", "2", "3", "4", "5", "6", "0"], default="1", show_choices=False)
         try:
             if op in ("1", "2"):
                 link = Prompt.ask("Cole o link").strip()
                 if link:
-                    _executar([link], "mp4" if op == "1" else "mp3", config.pasta_downloads())
+                    _baixar_menu(link, "mp4" if op == "1" else "mp3")
             elif op == "3":
+                link = Prompt.ask("Cole o link da playlist").strip()
+                if link:
+                    formato = Prompt.ask("Formato", choices=["mp4", "mp3"], default="mp3")
+                    _baixar_menu(link, formato, playlist=True)
+            elif op == "4":
                 nova = Prompt.ask("Pasta", default=str(config.pasta_downloads()))
                 cmd_pasta(Path(nova))
-            elif op == "4":
-                _menu_masterbase()
             elif op == "5":
+                _menu_masterbase()
+            elif op == "6":
                 cmd_atualizar()
             else:
                 return
         except typer.Exit:
             pass
+
+
+def _baixar_menu(link: str, formato: str, **kw) -> None:
+    """Baixa pelo menu. Se o vídeo pedir login (idade, privado), oferece usar o login do navegador."""
+    navegador = config.get("navegador")
+    pediu: list[str] = []
+    _executar([link], formato, config.pasta_downloads(), pediu_login=pediu, **kw)
+    if not pediu:
+        return
+    console.print(
+        "\nEsse vídeo pede login. Posso usar a conta em que você já está logado no navegador.\n"
+        "[dim]Firefox é o mais garantido. Chrome/Edge/Brave precisam estar fechados.[/]"
+    )
+    escolha = Prompt.ask(
+        "Navegador", choices=[*NAVEGADORES, "não"], default=navegador or "firefox"
+    )
+    if escolha == "não":
+        return
+    config.set("navegador", escolha)  # vira a sugestão da próxima vez que um vídeo pedir login
+    _executar([link], formato, config.pasta_downloads(), cookies_navegador=escolha, **kw)
 
 
 def _menu_masterbase() -> None:
